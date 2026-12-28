@@ -1,0 +1,116 @@
+name: Validate student submission
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  validate-submission:
+    name: Check submission files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate changed paths
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { owner, repo } = context.repo;
+            const pullRequest = context.payload.pull_request;
+
+            if (!pullRequest?.number) {
+              core.setFailed("Could not identify the pull request to validate.");
+              return;
+            }
+
+            // This API returns the PR's changes relative to its base branch.
+            // paginate() follows every available page; GitHub caps this endpoint at 300 files.
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: pullRequest.number,
+              per_page: 100,
+            });
+
+            if (
+              Number.isInteger(pullRequest.changed_files) &&
+              files.length < pullRequest.changed_files
+            ) {
+              core.setFailed(
+                `Could not validate every changed file: GitHub reports ${pullRequest.changed_files} changed files, but its paginated files API returned ${files.length}. GitHub caps this endpoint at 300 files. Reduce the PR to 300 or fewer changed files, then update it.`
+              );
+              return;
+            }
+
+            const changedPaths = new Set();
+            for (const file of files) {
+              if (file.filename) changedPaths.add(file.filename);
+              // A rename changes both its old and new paths; validate both sides.
+              if (file.previous_filename) changedPaths.add(file.previous_filename);
+            }
+
+            const errors = [];
+            const studentFolders = new Set();
+            const allowedProjects = new Set(["task-management", "type-master"]);
+            const studentFolderPattern = /^26bcs[0-9]{5}_[a-z]+(?:_[a-z]+)*$/i;
+
+            if (changedPaths.size === 0) {
+              errors.push("This pull request has no changed files to validate.");
+            }
+
+            for (const changedPath of changedPaths) {
+              const parts = changedPath.split("/");
+
+              if (parts[0] !== "submissions") {
+                errors.push(
+                  `File ${JSON.stringify(changedPath)} is outside submissions/. All changed files must be inside submissions/<student-folder>/<project>/...; repository documentation, class-projects/, .github/, and other repository-level files are TA-managed.`
+                );
+                continue;
+              }
+
+              const studentFolder = parts[1];
+              if (studentFolder) {
+                studentFolders.add(studentFolder);
+                if (!studentFolderPattern.test(studentFolder)) {
+                  errors.push(
+                    `Student folder ${JSON.stringify(studentFolder)} does not match 26bcsXXXXX_STUDENT_NAME. Use 26bcs followed by five digits, an underscore, and name parts separated by underscores (for example, 26BCS12345_Student_Name). Capitalization does not matter.`
+                  );
+                }
+              }
+
+              if (parts.length < 4 || parts.some((part) => part === "" || part === "." || part === "..")) {
+                errors.push(
+                  `File ${JSON.stringify(changedPath)} is not inside a project folder. Place files under submissions/<student-folder>/task-management/ or submissions/<student-folder>/type-master/.`
+                );
+                continue;
+              }
+
+              const projectFolder = parts[2];
+              if (!allowedProjects.has(projectFolder)) {
+                errors.push(
+                  `Folder ${JSON.stringify(projectFolder)} is not allowed inside ${JSON.stringify(studentFolder || "the student folder")}. Use only task-management/ or type-master/.`
+                );
+              }
+            }
+
+            if (studentFolders.size !== 1) {
+              const found = [...studentFolders].map((folder) => JSON.stringify(folder)).join(", ");
+              errors.push(
+                `A pull request must modify exactly one student's submission folder. Found ${studentFolders.size}${found ? `: ${found}` : ""}. Keep all submitted projects under one submissions/<student-folder>/ directory.`
+              );
+            }
+
+            if (errors.length > 0) {
+              core.setFailed(
+                ["Submission validation failed:", ...errors.map((error) => `- ${error}`)].join("\n")
+              );
+              return;
+            }
+
+            const studentFolder = [...studentFolders][0];
+            core.info(
+              `Submission validation passed for ${studentFolder}. One student folder was found, and all changed paths are inside the allowed project folders.`
+            );
