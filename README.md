@@ -1,6 +1,6 @@
 # Web Development_02 — Project Submissions
 
-Welcome! This repository collects completed Web Development 101 assignments. Submit your work by opening a **Pull Request (PR)** from your own fork.
+Welcome! This repository collects completed Web Development 02 assignments. Submit your work by opening a **Pull Request (PR)** from your own fork.
 
 > **Do not upload files directly to the original repository or try to push to it.** Fork it, work in your fork, and ask the TA to review your work through a PR.
 
